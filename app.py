@@ -4,6 +4,12 @@ from datetime import datetime
 import random
 import os
 
+try:
+    from supabase import create_client
+    SUPABASE_AVAILABLE = True
+except ImportError:
+    SUPABASE_AVAILABLE = False
+
 # -------------------- PAGE CONFIG & RESPONSIVE CSS --------------------
 st.set_page_config(
     page_title="Campusly — Smart Campus Help Desk & Student Portal",
@@ -18,7 +24,6 @@ st.markdown("""
     html, body, [class*="css"] {
         font-family: 'Inter', sans-serif;
     }
-    /* Responsive container padding for both mobile and desktop */
     section[data-testid="stMain"] > div[data-testid="stMainBlockContainer"] {
         max-width: 1200px;
         padding-top: 1.25rem;
@@ -48,7 +53,6 @@ st.markdown("""
         border: 1px solid #E2E8F0;
         box-shadow: 0 2px 8px rgba(10, 49, 122, 0.04);
     }
-    /* Make tabs scrollable and touch-friendly on small screens */
     button[data-baseweb="tab"] {
         padding: 0.6rem 0.9rem !important;
         font-size: 0.9rem !important;
@@ -94,17 +98,61 @@ DEFAULT_PLACEMENTS = [
     {"id": "PLC-4", "company": "TCS Digital", "role": "Systems Engineer Specialist", "package": "7.5 LPA", "date": "Jan 12, 2027", "minCgpa": 6.5, "maxBacklogs": 1, "skills": ["Java", "SQL", "Web Development", "Aptitude"]},
 ]
 
+# -------------------- PERSISTENT DATABASE LAYER (SUPABASE) --------------------
+@st.cache_resource
+def get_supabase_client():
+    if not SUPABASE_AVAILABLE:
+        return None
+    try:
+        url = st.secrets.get("SUPABASE_URL", "")
+        key = st.secrets.get("SUPABASE_KEY", "")
+        if url and key:
+            return create_client(url, key)
+    except Exception:
+        pass
+    return None
+
+def save_state():
+    """Persist all live data to Supabase so changes survive refreshes and reboots."""
+    db = get_supabase_client()
+    if db is None:
+        return
+    try:
+        rows = [
+            {"key": "admin_password", "value": st.session_state.admin_password},
+            {"key": "complaints", "value": st.session_state.complaints},
+            {"key": "seats", "value": st.session_state.seats},
+            {"key": "placements", "value": st.session_state.placements},
+        ]
+        db.table("campusly_store").upsert(rows).execute()
+    except Exception as e:
+        st.warning(f"Cloud sync warning: {e}")
+
+def load_state():
+    """Load persisted data from Supabase; seed defaults if database is empty."""
+    db = get_supabase_client()
+    stored = {}
+    if db is not None:
+        try:
+            res = db.table("campusly_store").select("*").execute()
+            stored = {row["key"]: row["value"] for row in (res.data or [])}
+        except Exception:
+            stored = {}
+
+    st.session_state.admin_password = stored.get("admin_password", "campus2026")
+    st.session_state.complaints = stored.get("complaints", [c.copy() for c in DEFAULT_COMPLAINTS])
+    st.session_state.seats = stored.get("seats", [s.copy() for s in DEFAULT_SEATS])
+    st.session_state.placements = stored.get("placements", [p.copy() for p in DEFAULT_PLACEMENTS])
+
+    if db is not None and not stored:
+        save_state()
+
 # -------------------- SESSION STATE INITIALIZATION --------------------
-if "admin_password" not in st.session_state:
-    st.session_state.admin_password = "campus2026"
+if "initialized" not in st.session_state:
+    load_state()
+    st.session_state.initialized = True
 if "user" not in st.session_state:
     st.session_state.user = None
-if "complaints" not in st.session_state:
-    st.session_state.complaints = [c.copy() for c in DEFAULT_COMPLAINTS]
-if "seats" not in st.session_state:
-    st.session_state.seats = [s.copy() for s in DEFAULT_SEATS]
-if "placements" not in st.session_state:
-    st.session_state.placements = [p.copy() for p in DEFAULT_PLACEMENTS]
 if "chat_history" not in st.session_state:
     st.session_state.chat_history = [
         {"role": "assistant", "content": "Hi! 👋 I'm **Campusly AI**. Ask me about campus complaint hotspots, vacant admission seats, or placement CGPA & skill requirements!"}
@@ -163,6 +211,7 @@ if st.session_state.user is None:
                 s_branch = c2.selectbox("Department / Interest", ["CSE", "AIML", "ECE", "IT", "MECH", "CIVIL", "Prospective Applicant"])
                 if st.form_submit_button("Enter Campusly Portal →", use_container_width=True, type="primary"):
                     if s_name.strip():
+                        load_state()  # Sync latest database state on login
                         st.session_state.user = {"role": "student", "name": s_name.strip(), "roll": s_roll.strip(), "branch": s_branch}
                         st.rerun()
                     else:
@@ -172,6 +221,7 @@ if st.session_state.user is None:
                 st.subheader("Administrator Login")
                 admin_pwd = st.text_input("Admin Security Password *", type="password", placeholder="Enter admin password...")
                 if st.form_submit_button("Unlock Admin Control Center 🔒", use_container_width=True, type="primary"):
+                    load_state()  # Sync latest admin password from database
                     if admin_pwd == st.session_state.admin_password:
                         st.session_state.user = {"role": "admin", "name": "Campus Administrator"}
                         st.rerun()
@@ -209,7 +259,7 @@ with st.sidebar:
         st.rerun()
 
 # Top Header Bar
-head_logo, head_user, head_logout = st.columns([2.2, 1.3, 0.7])
+head_logo, head_user, head_sync, head_logout = st.columns([2.0, 1.2, 0.7, 0.7])
 with head_logo:
     if os.path.exists("logo.png"):
         st.image("logo.png", width=210)
@@ -217,10 +267,18 @@ with head_logo:
         st.markdown("## 🎓 Campusly")
 with head_user:
     st.markdown(f"**{user['name']}**  \nRole: `{user['role'].upper()}`")
+with head_sync:
+    if st.button("🔄 Refresh", use_container_width=True, help="Pull latest updates from database"):
+        load_state()
+        st.toast("Synced latest campus data!")
+        st.rerun()
 with head_logout:
     if st.button("Logout", use_container_width=True):
         st.session_state.user = None
         st.rerun()
+
+if get_supabase_client() is None:
+    st.caption("⚠️ Running in temporary memory mode. Add `SUPABASE_URL` and `SUPABASE_KEY` in Streamlit Secrets to persist changes permanently.")
 
 st.divider()
 
@@ -297,7 +355,8 @@ with tabs[0]:
                         "timestamp": datetime.now().strftime("%b %d, %I:%M %p")
                     }
                     st.session_state.complaints.insert(0, new_ticket)
-                    st.toast(f"Ticket {new_ticket['id']} logged for {c_zone}!")
+                    save_state()
+                    st.toast(f"Ticket {new_ticket['id']} saved for {c_zone}!")
                     st.rerun()
                 else:
                     st.error("Please enter an issue description.")
@@ -310,13 +369,14 @@ with tabs[0]:
     search_q = fc3.text_input("Search tickets", placeholder="Search ID, student, description...")
 
     filtered_df = pd.DataFrame(st.session_state.complaints)
-    if status_filter != "ALL":
-        filtered_df = filtered_df[filtered_df["status"] == status_filter]
-    if zone_filter != "ALL":
-        filtered_df = filtered_df[filtered_df["zone"] == zone_filter]
-    if search_q.strip():
-        mask = filtered_df.apply(lambda r: search_q.lower() in str(r.values).lower(), axis=1)
-        filtered_df = filtered_df[mask]
+    if not filtered_df.empty:
+        if status_filter != "ALL":
+            filtered_df = filtered_df[filtered_df["status"] == status_filter]
+        if zone_filter != "ALL":
+            filtered_df = filtered_df[filtered_df["zone"] == zone_filter]
+        if search_q.strip():
+            mask = filtered_df.apply(lambda r: search_q.lower() in str(r.values).lower(), axis=1)
+            filtered_df = filtered_df[mask]
 
     st.dataframe(filtered_df, use_container_width=True, hide_index=True)
 
@@ -433,7 +493,7 @@ with tabs[3]:
 # -------------------- TAB 5: ADMIN CONTROL CENTER --------------------
 if user["role"] == "admin":
     with tabs[4]:
-        st.warning("🛡️ **Administrator Control Center** — Changes immediately update the Heatmap, Seat Tracker, and Placements.")
+        st.warning("🛡️ **Administrator Control Center** — All saved changes are persisted to the cloud database.")
 
         st.markdown("#### 1. Manage & Resolve Campus Complaints")
         for idx, c in enumerate(st.session_state.complaints):
@@ -445,10 +505,12 @@ if user["role"] == "admin":
                 if ac4.button("Save", key=f"sv_{c['id']}", use_container_width=True):
                     st.session_state.complaints[idx]["status"] = new_status
                     st.session_state.complaints[idx]["remarks"] = new_remark
-                    st.toast(f"Updated {c['id']}")
+                    save_state()
+                    st.toast(f"Saved {c['id']}")
                     st.rerun()
                 if ac4.button("Delete", key=f"dl_{c['id']}", use_container_width=True):
                     st.session_state.complaints.pop(idx)
+                    save_state()
                     st.rerun()
 
         st.divider()
@@ -462,6 +524,7 @@ if user["role"] == "admin":
                 new_filled = sc_b.number_input("Filled", min_value=0, max_value=s["total"], value=s["filled"], key=f"seat_{s['code']}", label_visibility="collapsed")
                 if sc_c.button("Update", key=f"upd_seat_{s['code']}"):
                     st.session_state.seats[idx]["filled"] = new_filled
+                    save_state()
                     st.toast(f"Updated {s['code']} seats")
                     st.rerun()
 
@@ -480,10 +543,11 @@ if user["role"] == "admin":
                         st.error("New password and confirmation do not match.")
                     else:
                         st.session_state.admin_password = new_pwd.strip()
-                        st.success("Admin password updated! Use your new password next time you log in.")
+                        save_state()
+                        st.success("Admin password updated & saved permanently!")
 
         with adm_right:
-            st.markdown("#### 3. Add Placement Drive")
+            st.markdown("#### 3. Manage Placement Drives")
             with st.form("add_drive_form", clear_on_submit=True):
                 nc1, nc2 = st.columns(2)
                 comp_name = nc1.text_input("Company Name")
@@ -505,4 +569,14 @@ if user["role"] == "admin":
                             "maxBacklogs": comp_back,
                             "skills": [x.strip() for x in comp_skills.split(",") if x.strip()] or ["Problem Solving"]
                         })
+                        save_state()
                         st.rerun()
+
+            st.write("")
+            for p_idx, p in enumerate(st.session_state.placements):
+                pc1, pc2 = st.columns([3.5, 1])
+                pc1.markdown(f"**{p['company']}** ({p['package']}) — Min CGPA: {p['minCgpa']}")
+                if pc2.button("Remove", key=f"del_plc_{p['id']}", use_container_width=True):
+                    st.session_state.placements.pop(p_idx)
+                    save_state()
+                    st.rerun()
