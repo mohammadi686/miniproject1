@@ -4,6 +4,14 @@ from datetime import datetime
 import random
 import os
 import json
+import base64
+from io import BytesIO
+
+try:
+    from PIL import Image
+    PIL_AVAILABLE = True
+except ImportError:
+    PIL_AVAILABLE = False
 
 try:
     from supabase import create_client
@@ -46,12 +54,23 @@ st.markdown("""
         padding-right: 1rem;
     }
 
+    /* Seamless crisp logo rendering without white patch or border box */
+    .campusly-logo-img {
+        display: block;
+        max-width: 100%;
+        height: auto;
+        mix-blend-mode: multiply;
+        image-rendering: -webkit-optimize-contrast;
+        filter: drop-shadow(0 2px 6px rgba(10, 49, 122, 0.08));
+    }
+
     /* Playful handwritten accent tag */
     .doodle-note {
         font-family: 'Patrick Hand', cursive;
         font-size: 1.08rem;
         color: #1E40AF;
         letter-spacing: 0.2px;
+        margin-top: 2px;
     }
 
     /* Whimsical gradient banner with subtle corner doodle */
@@ -96,6 +115,62 @@ st.markdown("""
     }
 </style>
 """, unsafe_allow_html=True)
+
+# -------------------- HELPER: SEAMLESS TRANSPARENT LOGO --------------------
+@st.cache_data
+def get_transparent_logo_b64(path: str = "logo.png") -> str:
+    """Strips solid white background & anti-aliased fringe so logo blends cleanly."""
+    if not os.path.exists(path):
+        return ""
+    try:
+        if PIL_AVAILABLE:
+            img = Image.open(path).convert("RGBA")
+            # Crop excess whitespace around the logo first
+            gray = img.convert("L")
+            mask = gray.point(lambda p: 255 if p < 245 else 0)
+            bbox = mask.getbbox()
+            if bbox:
+                pad = 8
+                bbox = (
+                    max(0, bbox[0] - pad),
+                    max(0, bbox[1] - pad),
+                    min(img.width, bbox[2] + pad),
+                    min(img.height, bbox[3] + pad),
+                )
+                img = img.crop(bbox)
+
+            # Smooth alpha feathering for light pixels so edges aren't jagged/patchy
+            pixels = img.getdata()
+            new_pixels = []
+            for r, g, b, a in pixels:
+                brightness = (r + g + b) / 3.0
+                if brightness >= 246:
+                    new_pixels.append((r, g, b, 0))
+                elif brightness > 215:
+                    alpha = int(255 * (246 - brightness) / 31.0)
+                    new_pixels.append((r, g, b, min(a, alpha)))
+                else:
+                    new_pixels.append((r, g, b, a))
+            img.putdata(new_pixels)
+
+            buf = BytesIO()
+            img.save(buf, format="PNG")
+            return base64.b64encode(buf.getvalue()).decode("utf-8")
+        else:
+            with open(path, "rb") as f:
+                return base64.b64encode(f.read()).decode("utf-8")
+    except Exception:
+        return ""
+
+def render_logo(width_px: int = 230):
+    b64 = get_transparent_logo_b64("logo.png")
+    if b64:
+        st.markdown(
+            f'<img src="data:image/png;base64,{b64}" class="campusly-logo-img" style="width:{width_px}px;" alt="Campusly Logo" />',
+            unsafe_allow_html=True
+        )
+    else:
+        st.markdown("## 🎓 Campusly")
 
 # -------------------- DEFAULT SEED DATA --------------------
 CAMPUS_ZONES = [
@@ -246,10 +321,7 @@ if st.session_state.user is None:
     col_left, col_right = st.columns([1, 1.2], gap="large")
 
     with col_left:
-        if os.path.exists("logo.png"):
-            st.image("logo.png", width=270)
-        else:
-            st.markdown("## 🎓 Campusly")
+        render_logo(width_px=270)
         st.markdown('<div class="doodle-note">✨ Your friendly campus notebook & smart help desk</div>', unsafe_allow_html=True)
         st.markdown("### Smart Campus Help Desk & Student Portal")
         st.write("One unified academic hub for instant campus issue resolution with live zone heatmaps, real-time admission seat tracking, and placement readiness.")
@@ -295,11 +367,7 @@ user = st.session_state.user
 
 # Sidebar: Profile + Campusly AI Chatbot
 with st.sidebar:
-    if os.path.exists("logo.png"):
-        st.image("logo.png", width=180)
-    else:
-        st.markdown("## 🎓 Campusly")
-
+    render_logo(width_px=180)
     st.success(f"**{user['name']}**\n\nRole: `{user['role'].upper()}`")
     if st.button("Switch Role / Logout", use_container_width=True):
         st.session_state.user = None
@@ -322,10 +390,7 @@ with st.sidebar:
 # Top Header Bar
 head_logo, head_user, head_sync, head_logout = st.columns([2.0, 1.2, 0.7, 0.7])
 with head_logo:
-    if os.path.exists("logo.png"):
-        st.image("logo.png", width=200)
-    else:
-        st.markdown("## 🎓 Campusly")
+    render_logo(width_px=205)
     st.markdown('<div class="doodle-note">✏️ Live Campus Pulse & Student Hub</div>', unsafe_allow_html=True)
 
 with head_user:
