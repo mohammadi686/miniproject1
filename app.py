@@ -1,18 +1,5 @@
 
 import streamlit as st
-from PIL import Image
-
-# Load your custom logo
-logo = Image.open("logo.png")
-
-st.set_page_config(
-    page_title="Campusly",
-    page_icon=logo,  # Replaces the default Streamlit crown in the browser tab
-    layout="wide",
-)
-
-
-import streamlit as st
 import pandas as pd
 from datetime import datetime
 import random
@@ -34,12 +21,9 @@ except ImportError:
     SUPABASE_AVAILABLE = False
 
 # -------------------- PAGE CONFIG --------------------
-st.set_page_config(
-    page_title="Campusly — Smart Campus Help Desk & Student Portal",
-    page_icon="logo.png" if os.path.exists("logo.png") else "🎓",
-    layout="wide",
-    initial_sidebar_state="collapsed"
-)
+
+st.set_page_config(page_title="Campusly", page_icon="logo.png", layout="wide")
+st.logo("logo.png")
 
 # -------------------- OPENGRAPH META TAGS & WHIMSICAL DOODLE THEME --------------------
 st.markdown("""
