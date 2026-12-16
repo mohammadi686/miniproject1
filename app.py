@@ -1,3 +1,17 @@
+
+import streamlit as st
+from PIL import Image
+
+# Load your custom logo
+logo = Image.open("logo.png")
+
+st.set_page_config(
+    page_title="Campusly",
+    page_icon=logo,  # Replaces the default Streamlit crown in the browser tab
+    layout="wide",
+)
+
+
 import streamlit as st
 import pandas as pd
 from datetime import datetime
